@@ -140,10 +140,10 @@ private fun Categories(onOpen: (SettingsPage) -> Unit) {
                 icon = { Icon(painterResource(R.drawable.ic_cloud), null, tint = if (drive.on && (drive.needsSignIn || drive.lastError != null)) Nota.Error else Nota.Mint, modifier = Modifier.size(24.dp)) },
                 title = "Google Drive sync",
                 value = when {
-                    !drive.on -> "Off"
+                    !drive.on -> "Sign in with Google"
                     drive.needsSignIn -> "Sign in again"
                     drive.incoming.isNotEmpty() -> "Changes waiting"
-                    else -> "On" + (drive.email?.let { " · $it" } ?: "")
+                    else -> drive.email ?: "On"
                 },
                 onClick = { onOpen(SettingsPage.DRIVE) },
             )

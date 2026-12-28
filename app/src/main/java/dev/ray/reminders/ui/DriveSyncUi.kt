@@ -83,14 +83,14 @@ internal fun DriveSyncPage() {
         }
     }
 
-    fun connect(token: String) = drive(token, "Connecting…") { api ->
+    fun connect(token: String) = drive(token, "Signing in…") { api ->
         val email = api.email()
         val existing = DriveSync.peek(api)
         if (existing != null) { firstLook = Triple(token, email, existing); null }
         else {
             DriveSync.link(ctx, api, email, DriveSync.FirstLink.KEEP_PHONE)
             SyncWorker.schedule(ctx)
-            "Connected. Everything is backed up to Google Drive."
+            "Signed in. Everything is backed up to your Google Drive."
         }
     }
 
@@ -111,17 +111,17 @@ internal fun DriveSyncPage() {
     Text(
         "Keeps a copy of everything in Nota in your Google Drive and updates it automatically: reminders, alarms, lists, notes, " +
             "pictures, sounds, saved timers, themes and passwords. Passwords stay encrypted with your passwords PIN. " +
-            "The copy lives in Nota's own hidden Drive folder, which other apps can't open. " +
+            "Sign in with your Google account and that's it: the copy lives in Nota's own hidden folder in your Drive (it uses your Drive storage), which other apps can't open. " +
             "A future Nota for your computer will sync through the same copy.",
         color = Nota.Sub, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
     )
 
     if (!s.on) {
-        SoftButton("Connect Google Drive", color = Nota.Mint, height = 52.dp, modifier = Modifier.fillMaxWidth(),
-            onClick = { withToken("Connecting…", ::connect) })
+        SoftButton("Sign in with Google", color = Nota.Mint, height = 52.dp, modifier = Modifier.fillMaxWidth(),
+            onClick = { withToken("Signing in…", ::connect) })
     } else {
         val status = buildString {
-            append("Syncing to ").append(s.email ?: "your Google Drive").append(".")
+            append("Signed in as ").append(s.email ?: "your Google account").append(". Syncing with your Google Drive.")
             if (s.lastSync > 0) append("\nLast synced ").append(DateUtils.getRelativeTimeSpanString(s.lastSync, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)).append(".")
         }
         Text(status, color = Nota.Text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp))
@@ -135,7 +135,7 @@ internal fun DriveSyncPage() {
         )
         SoftButton(if (s.needsSignIn) "Sign in again" else "Sync now", color = if (s.incoming.isEmpty()) Nota.Mint else Nota.Text,
             height = 52.dp, modifier = Modifier.fillMaxWidth(), onClick = { withToken("Syncing…", ::syncNow) })
-        SoftButton("Stop syncing", height = 52.dp, modifier = Modifier.fillMaxWidth(), onClick = { if (busy == null) confirmOff = true })
+        SoftButton("Sign out", height = 52.dp, modifier = Modifier.fillMaxWidth(), onClick = { if (busy == null) confirmOff = true })
         Text(
             "Nota syncs a few seconds after you leave the app and every few hours. Changes from another device are put in when you next open Nota.",
             color = Nota.Outline, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp),
@@ -200,9 +200,9 @@ internal fun DriveSyncPage() {
     if (confirmOff) AlertDialog(
         onDismissRequest = { confirmOff = false },
         containerColor = Nota.Shelf,
-        title = { Text("Stop syncing?") },
-        text = { Text("This phone stops syncing. The copy already in Google Drive stays there.", color = Nota.Sub) },
-        confirmButton = { TextButton(onClick = { confirmOff = false; DriveSync.turnOff(ctx); message = null }) { Text("Stop", color = Nota.Error) } },
+        title = { Text("Sign out?") },
+        text = { Text("This phone stops syncing with your Google account. The copy already in Google Drive stays there, so signing in again picks it back up.", color = Nota.Sub) },
+        confirmButton = { TextButton(onClick = { confirmOff = false; DriveSync.turnOff(ctx); message = null }) { Text("Sign out", color = Nota.Error) } },
         dismissButton = { TextButton(onClick = { confirmOff = false }) { Text("Cancel", color = Nota.Sub) } },
     )
 }
