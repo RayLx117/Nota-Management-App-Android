@@ -38,20 +38,39 @@ data class TimerState(
     }
 }
 
+/** A saved timer (also the widget's quick-start buttons). [id] links it to its running copy in [Timers]. */
 @kotlinx.serialization.Serializable
-data class TimerPreset(val name: String = "", val seconds: Int, val sound: String? = null)
+data class TimerPreset(val name: String = "", val seconds: Int, val sound: String? = null, val id: Long = 0)
 
 object Timer {
     private val DEFAULT_PRESETS = listOf(TimerPreset(seconds = 600), TimerPreset(seconds = 900), TimerPreset(seconds = 1800))
     private var presetFlow: MutableStateFlow<List<TimerPreset>>? = null
 
-    fun presets(ctx: Context): StateFlow<List<TimerPreset>> = presetFlow ?: MutableStateFlow(
-        prefs(ctx).getString("presets", null)?.let {
+    fun presets(ctx: Context): StateFlow<List<TimerPreset>> = presetFlow ?: loadPresets(ctx)
+
+    private fun loadPresets(ctx: Context): MutableStateFlow<List<TimerPreset>> {
+        val stored = prefs(ctx).getString("presets", null)?.let {
             runCatching { dev.ray.reminders.data.ReminderStore.json.decodeFromString<List<TimerPreset>>(it) }.getOrNull()
-        } ?: DEFAULT_PRESETS,
-    ).also { presetFlow = it }
+        } ?: DEFAULT_PRESETS
+        val list = withIds(stored)
+        // Keep the ids we just handed out, so a running saved timer still matches after a restart.
+        if (list != stored) prefs(ctx).edit().putString("presets", dev.ray.reminders.data.ReminderStore.json.encodeToString(list)).apply()
+        return MutableStateFlow(list).also { presetFlow = it }
+    }
+
+    /** Older saves have no ids; give each one a unique id so a running copy can find its saved timer. */
+    private fun withIds(list: List<TimerPreset>): List<TimerPreset> {
+        val all = list.map { it.id }.toSet()
+        val seen = mutableSetOf<Long>()
+        var next = System.currentTimeMillis()
+        return list.map { p ->
+            if (p.id != 0L && seen.add(p.id)) p
+            else { while (next in all || next in seen) next++; seen += next; p.copy(id = next) }
+        }
+    }
 
     fun setPresets(ctx: Context, list: List<TimerPreset>) {
+        @Suppress("NAME_SHADOWING") val list = withIds(list)
         prefs(ctx).edit().putString("presets", dev.ray.reminders.data.ReminderStore.json.encodeToString(list)).apply()
         (presets(ctx) as MutableStateFlow).value = list
         dev.ray.reminders.widget.TimerWidget.refresh(ctx)
@@ -74,12 +93,12 @@ object Timer {
     const val ACTION_ADD5 = "dev.ray.reminders.timer.ADD5"
     const val ACTION_START_PRESET = "dev.ray.reminders.timer.START_PRESET"
 
-    private const val CH_RUNNING = "timer_running"
+    internal const val CH_RUNNING = "timer_running"
     // Live Updates need a channel that isn't low importance; this one stays silent anyway.
-    private const val CH_LIVE = "timer_live"
+    internal const val CH_LIVE = "timer_live"
     // Silent: the ringing service plays the timer's sound (see Ringer).
-    private const val CH_DONE = "timer_ring"
-    private const val NOTIF_ID = 2_000_000
+    internal const val CH_DONE = "timer_ring"
+    internal const val NOTIF_ID = 2_000_000
 
     private var flow: MutableStateFlow<TimerState>? = null
 
@@ -182,6 +201,7 @@ object Timer {
     private fun stopRinging(ctx: Context) {
         Ringer.stop(ctx, NOTIF_ID)
         ctx.sendBroadcast(Intent(TimerActivity.ACTION_CLOSE).setPackage(ctx.packageName))
+        Timers.ringNext(ctx)
     }
 
     /** After a reboot: put the alarm back, or ring now if it ran out while the phone was off. */
@@ -212,7 +232,7 @@ object Timer {
 
     private fun unschedule(ctx: Context) = ctx.getSystemService(AlarmManager::class.java).cancel(pi(ctx, ACTION_DONE))
 
-    private fun channels(ctx: Context) {
+    internal fun channels(ctx: Context) {
         listOf("timer_done", "timer_done_vibrate").forEach { if (nm(ctx).getNotificationChannel(it) != null) nm(ctx).deleteNotificationChannel(it) }
         nm(ctx).createNotificationChannels(
             listOf(
@@ -230,7 +250,7 @@ object Timer {
         )
     }
 
-    private fun openApp(ctx: Context) = PendingIntent.getActivity(
+    internal fun openApp(ctx: Context) = PendingIntent.getActivity(
         ctx, NOTIF_ID, Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, "timer")
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,

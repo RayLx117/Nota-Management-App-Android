@@ -59,6 +59,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -137,12 +139,29 @@ fun TimerScreen(visible: Boolean) {
     }
 }
 
+/**
+ * The main timer fills the page; scroll down past it for the timers running alongside it (Active)
+ * and your named timers (Saved). Starting a saved timer moves it up to Active.
+ */
 @Composable
 private fun TimerPage() {
     val ctx = LocalContext.current
     val state by Timer.state(ctx).collectAsState()
-    AnimatedContent(state.idle, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "timer") { idle ->
-        if (idle) TimerSetup() else TimerRunning()
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val pageHeight = maxHeight
+        val listsTop = with(LocalDensity.current) { (pageHeight - LIST_PEEK).roundToPx() }
+        Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
+            Box(Modifier.fillMaxWidth().height(pageHeight - LIST_PEEK)) {
+                AnimatedContent(state.idle, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "timer") { idle ->
+                    if (idle) TimerSetup() else TimerRunning()
+                }
+            }
+            ListsPeek(onClick = { scope.launch { scroll.animateScrollTo(listsTop.coerceAtMost(scroll.maxValue)) } })
+            TimerLists()
+            Spacer(Modifier.height(24.dp))
+        }
     }
 }
 
@@ -215,7 +234,7 @@ private fun TimerSetup() {
     var sound by rememberSaveable { mutableStateOf<String?>(null) }
     val total = (h * 3600L + m * 60L + s) * 1000L
 
-    Column(Modifier.fillMaxSize().padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.fillMaxSize().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         OutlinedTextField(
             value = label, onValueChange = { label = it }, singleLine = true,
             placeholder = { Text("Name this timer", color = Nota.Sub) },
@@ -226,41 +245,7 @@ private fun TimerSetup() {
             ),
         )
 
-        PresetRow(
-            onPick = { p ->
-                h = p.seconds / 3600; m = p.seconds % 3600 / 60; s = p.seconds % 60
-                label = p.name
-                sound = p.sound
-            },
-            currentSeconds = (total / 1000).toInt(), currentName = label, currentSound = sound,
-        )
-
-        // Three wheels on one card, with a raised band marking the chosen row.
-        Box(
-            Modifier.fillMaxWidth().height(WHEEL_HEIGHT).clip(RoundedCornerShape(24.dp)).background(Nota.Shelf),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(ITEM_HEIGHT)
-                    .clip(RoundedCornerShape(16.dp)).background(Nota.Raised),
-            )
-            Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                NumberWheel(100, h, { h = it }, "h", Modifier.weight(1f))
-                Colon()
-                NumberWheel(60, m, { m = it }, "m", Modifier.weight(1f))
-                Colon()
-                NumberWheel(60, s, { s = it }, "s", Modifier.weight(1f))
-            }
-            // Fade the wheels into the card at the top and bottom.
-            Box(
-                Modifier.align(Alignment.TopCenter).fillMaxWidth().height(56.dp)
-                    .background(Brush.verticalGradient(listOf(Nota.Shelf, Color.Transparent))),
-            )
-            Box(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(56.dp)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Nota.Shelf))),
-            )
-        }
+        TimeWheels(h, m, s, { h = it }, { m = it }, { s = it })
 
         var vibrateOnly by remember { mutableStateOf(Timer.vibrateOnly(ctx)) }
         SoundPicker(
@@ -278,6 +263,36 @@ private fun TimerSetup() {
     }
 }
 
+/** Hours, minutes and seconds wheels on one card, with a raised band marking the chosen row. */
+@Composable
+internal fun TimeWheels(h: Int, m: Int, s: Int, onH: (Int) -> Unit, onM: (Int) -> Unit, onS: (Int) -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().height(WHEEL_HEIGHT).clip(RoundedCornerShape(24.dp)).background(Nota.Shelf),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(ITEM_HEIGHT)
+                .clip(RoundedCornerShape(16.dp)).background(Nota.Raised),
+        )
+        Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            NumberWheel(100, h, onH, "h", Modifier.weight(1f))
+            Colon()
+            NumberWheel(60, m, onM, "m", Modifier.weight(1f))
+            Colon()
+            NumberWheel(60, s, onS, "s", Modifier.weight(1f))
+        }
+        // Fade the wheels into the card at the top and bottom.
+        Box(
+            Modifier.align(Alignment.TopCenter).fillMaxWidth().height(56.dp)
+                .background(Brush.verticalGradient(listOf(Nota.Shelf, Color.Transparent))),
+        )
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(56.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Nota.Shelf))),
+        )
+    }
+}
+
 @Composable
 private fun Colon() {
     Text(":", fontFamily = Nota.Mono, fontWeight = FontWeight.SemiBold, fontSize = 30.sp, color = Nota.Sub)
@@ -286,109 +301,9 @@ private fun Colon() {
 private val ITEM_HEIGHT = 60.dp
 private val WHEEL_HEIGHT = 228.dp
 
-/** Quick-start chips, plus a pencil to save or remove your own named presets. */
-@Composable
-private fun PresetRow(onPick: (TimerPreset) -> Unit, currentSeconds: Int, currentName: String, currentSound: String?) {
-    val ctx = LocalContext.current
-    val presets by Timer.presets(ctx).collectAsState()
-    var editing by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            presets.forEach { p ->
-                Column(
-                    Modifier.clip(RoundedCornerShape(14.dp)).background(Nota.Raised).clickable { onPick(p) }
-                        .padding(horizontal = 14.dp, vertical = if (p.name.isBlank()) 12.dp else 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    if (p.name.isNotBlank()) Text(
-                        p.name, fontFamily = Nota.Outfit, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Nota.Text, maxLines = 1,
-                    )
-                    Text(
-                        Timer.shortDuration(p.seconds), fontFamily = Nota.Outfit,
-                        fontWeight = if (p.name.isBlank()) FontWeight.SemiBold else FontWeight.Normal,
-                        fontSize = if (p.name.isBlank()) 14.sp else 12.sp,
-                        color = if (p.name.isBlank()) Nota.Text else Nota.Mint,
-                    )
-                }
-            }
-        }
-        Box(
-            Modifier.padding(start = 8.dp).size(44.dp).clip(CircleShape).border(2.dp, Nota.Outline, CircleShape)
-                .clickable { editing = true },
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Filled.Edit, contentDescription = "Edit presets", tint = Nota.Mint, modifier = Modifier.size(20.dp)) }
-    }
-    if (editing) PresetsDialog(presets, currentSeconds, currentName, currentSound, onDismiss = { editing = false })
-}
-
-@Composable
-private fun PresetsDialog(presets: List<TimerPreset>, currentSeconds: Int, currentName: String, currentSound: String?, onDismiss: () -> Unit) {
-    val ctx = LocalContext.current
-    var soundFor by remember { mutableStateOf<Int?>(null) }
-    soundFor?.let { i ->
-        presets.getOrNull(i)?.let { p ->
-            SoundPickerDialog(Sounds.resolve(ctx, p.sound, timer = true), onPick = { id ->
-                Timer.setPresets(ctx, presets.mapIndexed { j, q -> if (j == i) q.copy(sound = id) else q })
-                soundFor = null
-            }, onDismiss = { soundFor = null })
-        }
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Nota.Shelf,
-        title = { Text("Presets") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                presets.forEachIndexed { i, p ->
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Nota.Raised)
-                            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(p.name.ifBlank { Timer.shortDuration(p.seconds) }, color = Nota.Text, fontFamily = Nota.Outfit, fontWeight = FontWeight.SemiBold)
-                            if (p.name.isNotBlank()) Text(Timer.shortDuration(p.seconds), color = Nota.Sub, fontSize = 13.sp)
-                            Row(
-                                Modifier.padding(top = 4.dp).clip(RoundedCornerShape(8.dp)).clickable { soundFor = i }
-                                    .padding(vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(painterResource(dev.ray.reminders.R.drawable.ic_music), null, tint = Nota.Mint, modifier = Modifier.size(14.dp))
-                                Text(
-                                    Sounds.name(ctx, p.sound, timer = true), color = Nota.Mint, fontSize = 13.sp, maxLines = 1,
-                                    modifier = Modifier.padding(start = 4.dp),
-                                )
-                            }
-                        }
-                        IconButton(onClick = { Timer.setPresets(ctx, presets.filterIndexed { j, _ -> j != i }) }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Remove", tint = Nota.Error)
-                        }
-                    }
-                }
-                val canSave = currentSeconds > 0
-                Spacer(Modifier.height(4.dp))
-                SoftButton(
-                    if (canSave) "Save " + (currentName.trim().ifBlank { Timer.shortDuration(currentSeconds) }) + " as a preset"
-                    else "Set a time to save it as a preset",
-                    onClick = { if (canSave) Timer.setPresets(ctx, presets + TimerPreset(currentName.trim(), currentSeconds, Sounds.resolve(ctx, currentSound, timer = true))) },
-                    color = if (canSave) Nota.Mint else Nota.Sub, height = 46.dp, modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    "Uses the name and time currently set on the timer.",
-                    style = MaterialTheme.typography.bodySmall, color = Nota.Sub,
-                )
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done", color = Nota.Mint) } },
-    )
-}
-
 /** An endless vertical number wheel (0 until [count]); the middle row is the value. */
 @Composable
-private fun NumberWheel(count: Int, value: Int, onChange: (Int) -> Unit, unit: String, modifier: Modifier = Modifier) {
+internal fun NumberWheel(count: Int, value: Int, onChange: (Int) -> Unit, unit: String, modifier: Modifier = Modifier) {
     // Runs 0..max and stops at both ends (no wrapping round).
     val state = rememberPagerState(initialPage = value) { count }
     val scope = rememberCoroutineScope()
@@ -455,7 +370,7 @@ private fun TimerRunning() {
     val progress = if (t.durationMs > 0) (left.toFloat() / t.durationMs).coerceIn(0f, 1f) else 0f
 
     Column(
-        Modifier.fillMaxSize().padding(bottom = 24.dp),
+        Modifier.fillMaxSize().padding(bottom = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.weight(0.4f))
