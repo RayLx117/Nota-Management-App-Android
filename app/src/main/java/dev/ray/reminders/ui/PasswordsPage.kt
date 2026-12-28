@@ -93,14 +93,23 @@ private fun biometricAvailable(ctx: Context) =
     ctx.getSystemService(BiometricManager::class.java)
         .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
 
-/** The system fingerprint prompt, tied to [cipher] so the vault key only opens after a real match. */
-private fun askFingerprint(ctx: Context, title: String, cipher: Cipher, onSuccess: (Cipher) -> Unit, onCancel: () -> Unit = {}) {
-    val prompt = BiometricPrompt.Builder(ctx)
-        .setTitle(title)
-        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-        .setNegativeButton("Use PIN", ctx.mainExecutor) { _, _ -> onCancel() }
-        .build()
-    prompt.authenticate(
+/**
+ * The system fingerprint prompt, tied to [cipher] so the vault key only opens after a real match.
+ * With [screenLock], the prompt also offers the phone's own screen lock (PIN/pattern/password) if the fingerprint fails.
+ */
+private fun askFingerprint(
+    ctx: Context, title: String, cipher: Cipher, onSuccess: (Cipher) -> Unit, onCancel: () -> Unit = {}, screenLock: Boolean = true,
+) {
+    val b = BiometricPrompt.Builder(ctx).setTitle(title)
+    if (screenLock) {
+        // The system adds its own "Use PIN / pattern" button; a custom one isn't allowed here.
+        b.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+        b.setSubtitle("Or use your phone's screen lock")
+    } else {
+        b.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+        b.setNegativeButton("Use PIN", ctx.mainExecutor) { _, _ -> onCancel() }
+    }
+    b.build().authenticate(
         BiometricPrompt.CryptoObject(cipher), CancellationSignal(), ctx.mainExecutor,
         object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
@@ -109,6 +118,13 @@ private fun askFingerprint(ctx: Context, title: String, cipher: Cipher, onSucces
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = onCancel()
         },
     )
+}
+
+/** Moves fingerprint unlock set up before the screen-lock fallback onto a key that accepts both (one more touch). */
+private fun upgradeFingerprint(ctx: Context) {
+    runCatching { Vault.biometricSetupCipher() }.getOrNull()?.let { cipher ->
+        askFingerprint(ctx, "Update fingerprint unlock", cipher, onSuccess = { Vault.finishBiometricSetup(ctx, it) })
+    }
 }
 
 /** Copy, marked sensitive so Android hides it in the clipboard preview. */
@@ -179,10 +195,12 @@ internal fun VaultLock(active: Boolean) {
             return
         }
         mode = UnlockMode.FINGER
+        val old = Vault.biometricOnlyFinger(ctx)
         askFingerprint(
             ctx, "Unlock passwords", cipher,
-            onSuccess = { Vault.finishBiometricUnlock(ctx, it) },
+            onSuccess = { if (Vault.finishBiometricUnlock(ctx, it) && old) upgradeFingerprint(ctx) },
             onCancel = { if (mode == UnlockMode.FINGER) mode = UnlockMode.CHOOSE },
+            screenLock = !old,
         )
     }
     if (mode != UnlockMode.PIN) BackHandler(enabled = mode == UnlockMode.FINGER) { mode = UnlockMode.CHOOSE }
@@ -397,7 +415,7 @@ private fun FingerprintOffer(onDone: () -> Unit) {
         containerColor = Nota.Shelf,
         icon = { Icon(painterResource(R.drawable.ic_fingerprint), contentDescription = null, tint = Nota.Mint) },
         title = { Text("Unlock with fingerprint?") },
-        text = { Text("Your PIN still works as a backup.", color = Nota.Sub) },
+        text = { Text("If your fingerprint doesn't work, your phone's screen lock opens it instead. Your Nota PIN still works too.", color = Nota.Sub) },
         confirmButton = {
             TextButton(onClick = {
                 onDone()

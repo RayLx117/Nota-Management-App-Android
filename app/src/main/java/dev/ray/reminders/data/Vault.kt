@@ -159,7 +159,8 @@ object Vault {
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setKeySize(256)
                 .setUserAuthenticationRequired(true)
-                .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+                // Fingerprint, or the phone's own screen lock (PIN/pattern/password) when the fingerprint fails.
+                .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)
                 .setInvalidatedByBiometricEnrollment(true)
                 .build(),
         )
@@ -169,11 +170,14 @@ object Vault {
     fun finishBiometricSetup(ctx: Context, cipher: Cipher) {
         val k = key ?: return
         val blob = cipher.iv + cipher.doFinal(k.encoded)
-        prefs(ctx).edit().putString("bio_wrapped", b64(blob)).apply()
+        prefs(ctx).edit().putString("bio_wrapped", b64(blob)).putInt("bio_v", 2).apply()
     }
 
+    /** Fingerprint unlock set up before the screen-lock fallback existed (its key only accepts a fingerprint). */
+    fun biometricOnlyFinger(ctx: Context) = biometricOn(ctx) && prefs(ctx).getInt("bio_v", 1) < 2
+
     fun turnOffBiometric(ctx: Context) {
-        prefs(ctx).edit().remove("bio_wrapped").apply()
+        prefs(ctx).edit().remove("bio_wrapped").remove("bio_v").apply()
         runCatching { keyStore().deleteEntry(BIO_KEY) }
     }
 
@@ -298,7 +302,7 @@ object Vault {
         val ed = p.edit().putString("key_id", v.keyId).putString("pin_salt", v.salt)
             .putString("pin_wrapped", b64(seal(deviceKey(), unb64(v.key)))).putInt("fails", 0).putLong("locked_until", 0)
         if (!sameKey) {
-            ed.remove("bio_wrapped")
+            ed.remove("bio_wrapped").remove("bio_v")
             runCatching { keyStore().deleteEntry(BIO_KEY) }
         }
         ed.commit()
