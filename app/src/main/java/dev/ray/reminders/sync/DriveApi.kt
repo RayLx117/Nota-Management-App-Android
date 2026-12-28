@@ -31,7 +31,7 @@ class DriveApi(private val token: String) {
         val out = mutableListOf<RemoteFile>()
         var page: String? = null
         do {
-            val url = "$API/files?spaces=appDataFolder&pageSize=1000&fields=" + enc("nextPageToken,files(id,name,version)") +
+            val url = "${Urls.API}/files?spaces=appDataFolder&pageSize=1000&fields=" + enc("nextPageToken,files(id,name,version)") +
                 (page?.let { "&pageToken=" + enc(it) } ?: "")
             val body = json.parseToJsonElement(String(call("GET", url))).jsonObject
             body["files"]?.jsonArray?.forEach { f ->
@@ -44,9 +44,9 @@ class DriveApi(private val token: String) {
     }
 
     fun version(id: String): Long =
-        json.parseToJsonElement(String(call("GET", "$API/files/$id?fields=version"))).jsonObject.str("version")?.toLongOrNull() ?: 0
+        json.parseToJsonElement(String(call("GET", "${Urls.API}/files/$id?fields=version"))).jsonObject.str("version")?.toLongOrNull() ?: 0
 
-    fun download(id: String): ByteArray = call("GET", "$API/files/$id?alt=media")
+    fun download(id: String): ByteArray = call("GET", "${Urls.API}/files/$id?alt=media")
 
     /** Creates a file in the app folder and returns its id. */
     fun create(name: String, bytes: ByteArray, mime: String = "application/octet-stream"): String {
@@ -58,17 +58,17 @@ class DriveApi(private val token: String) {
             write(bytes)
             write("\r\n--$boundary--\r\n".toByteArray())
         }.toByteArray()
-        val res = call("POST", "$UPLOAD/files?uploadType=multipart&fields=id", body, "multipart/related; boundary=$boundary")
+        val res = call("POST", "${Urls.UPLOAD}/files?uploadType=multipart&fields=id", body, "multipart/related; boundary=$boundary")
         return json.parseToJsonElement(String(res)).jsonObject.str("id") ?: throw IOException("Drive gave no file id")
     }
 
     /** Replaces a file's contents. */
     fun update(id: String, bytes: ByteArray, mime: String = "application/octet-stream") {
-        call("PATCH", "$UPLOAD/files/$id?uploadType=media", bytes, mime)
+        call("PATCH", "${Urls.UPLOAD}/files/$id?uploadType=media", bytes, mime)
     }
 
     fun delete(id: String) {
-        runCatching { call("DELETE", "$API/files/$id") }
+        runCatching { call("DELETE", "${Urls.API}/files/$id") }
     }
 
     /** The Google account's email address, to show where Nota syncs to. */
@@ -95,7 +95,7 @@ class DriveApi(private val token: String) {
             if (code == 401) throw Unauthorized()
             if (code !in 200..299) {
                 val err = runCatching { c.errorStream?.use { String(it.readBytes()) } }.getOrNull().orEmpty()
-                throw IOException("Drive $method failed ($code): ${err.take(300)}")
+                throw IOException(explainError(code, err))
             }
             return c.inputStream.use { it.readBytes() }
         } finally {
@@ -104,10 +104,30 @@ class DriveApi(private val token: String) {
     }
 
     private fun JsonObject.str(key: String) = this[key]?.jsonPrimitive?.content
+
+    companion object Errors {
+        /** Plain words for a Google API error body (`{"error":{"message":…,"errors":[{"reason":…}]}}`). */
+        fun explainError(code: Int, body: String, api: String = "Google Drive"): String {
+            val err = runCatching { Json.parseToJsonElement(body).jsonObject["error"]?.jsonObject }.getOrNull()
+            val reason = runCatching { err?.get("errors")?.jsonArray?.firstOrNull()?.jsonObject?.get("reason")?.jsonPrimitive?.content }.getOrNull()
+                ?: runCatching { err?.get("status")?.jsonPrimitive?.content }.getOrNull()
+            val message = runCatching { err?.get("message")?.jsonPrimitive?.content }.getOrNull()
+            return when {
+                reason == "accessNotConfigured" || message?.contains("has not been used in project") == true ->
+                    "$api isn't turned on in your Google Cloud project yet. Enable the $api API there, wait a few minutes, then try again."
+                reason == "storageQuotaExceeded" -> "Your Google Drive is full."
+                code == 403 && (reason == "insufficientPermissions" || reason == "PERMISSION_DENIED") ->
+                    "Google didn't give Nota permission for this. Sign out and sign in again, and allow access."
+                code == 429 || reason == "rateLimitExceeded" || reason == "userRateLimitExceeded" -> "Google is busy. Try again in a minute."
+                code >= 500 -> "Google had a problem ($code). Try again in a minute."
+                else -> "$api said no ($code)" + (message?.let { ": " + it.take(160) } ?: ".")
+            }
+        }
+    }
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
-    companion object {
-        private const val API = "https://www.googleapis.com/drive/v3"
-        private const val UPLOAD = "https://www.googleapis.com/upload/drive/v3"
+    private object Urls {
+        const val API = "https://www.googleapis.com/drive/v3"
+        const val UPLOAD = "https://www.googleapis.com/upload/drive/v3"
     }
 }

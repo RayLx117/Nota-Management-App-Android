@@ -79,7 +79,7 @@ internal fun DriveSyncPage() {
             }
             busy = null
             result.onSuccess { msg -> msg?.let { message = it } }
-                .onFailure { message = if (it is DriveApi.Unauthorized) "Google sign-in expired. Tap Sync now to sign in again." else "Sync failed: ${it.message}" }
+                .onFailure { message = if (it is DriveApi.Unauthorized) "Google sign-in expired. Tap Sync now to sign in again." else it.message ?: "Sync failed." }
         }
     }
 
@@ -110,7 +110,7 @@ internal fun DriveSyncPage() {
 
     Text(
         "Keeps a copy of everything in Nota in your Google Drive and updates it automatically: reminders, alarms, lists, notes, " +
-            "pictures, sounds, saved timers, themes and passwords. Passwords stay encrypted with your passwords PIN. " +
+            "pictures, sounds, saved timers, themes and passwords. Passwords stay encrypted, and only open after your fingerprint, screen lock or an emailed code. " +
             "Sign in with your Google account and that's it: the copy lives in Nota's own hidden folder in your Drive (it uses your Drive storage), which other apps can't open. " +
             "A future Nota for your computer will sync through the same copy.",
         color = Nota.Sub, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),

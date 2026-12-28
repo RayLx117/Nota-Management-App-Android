@@ -58,7 +58,9 @@ object VaultCode {
             c.outputStream.use { it.write(body) }
             val status = c.responseCode
             if (status == 401) throw DriveApi.Unauthorized()
-            if (status !in 200..299) throw IOException("Gmail said $status: " + runCatching { c.errorStream?.use { String(it.readBytes()) } }.getOrNull().orEmpty().take(200))
+            if (status !in 200..299) throw IOException(
+                DriveApi.explainError(status, runCatching { c.errorStream?.use { String(it.readBytes()) } }.getOrNull().orEmpty(), api = "Gmail"),
+            )
         } finally {
             c.disconnect()
         }
