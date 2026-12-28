@@ -20,6 +20,8 @@ Google only lets an app use Drive if the app is registered in a Google Cloud pro
 
 No client ID or secret goes into the app: Google recognises Nota by package name + signing certificate.
 That is why every build must be signed with the same key (repository secret `NOTA_KEYSTORE_B64`).
+The secret has been in place since Build 141; every release from then on is signed with the key whose SHA-1 is
+`1F:69:6B:D7:A3:B2:5F:CA:F0:B2:E1:44:9A:8B:C8:A7:60:A3:86:C0`.
 
 ## Where the data lives
 
