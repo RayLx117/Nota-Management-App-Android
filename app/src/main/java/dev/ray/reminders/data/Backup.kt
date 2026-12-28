@@ -35,7 +35,7 @@ object Backup {
     private const val PENDING = "restore_pending"
 
     @Serializable
-    private data class Pref(val type: String, val value: String, val set: List<String>? = null)
+    data class Pref(val type: String, val value: String, val set: List<String>? = null)
 
     class WrongPin : Exception()
     class NotABackup : Exception()
@@ -52,19 +52,7 @@ object Backup {
                 if (rel in SKIP_FILES || rel.endsWith(".tmp")) return@forEach
                 z.putNextEntry(ZipEntry(FILES + rel)); f.inputStream().use { it.copyTo(z) }; z.closeEntry()
             }
-            val prefs = PREFS.associateWith { name ->
-                ctx.getSharedPreferences(name, Context.MODE_PRIVATE).all.mapNotNull { (k, v) ->
-                    k to when (v) {
-                        is String -> Pref("s", v)
-                        is Int -> Pref("i", v.toString())
-                        is Long -> Pref("l", v.toString())
-                        is Boolean -> Pref("b", v.toString())
-                        is Float -> Pref("f", v.toString())
-                        is Set<*> -> Pref("set", "", v.map { it.toString() })
-                        else -> return@mapNotNull null
-                    }
-                }.toMap()
-            }
+            val prefs = PREFS.associateWith { name -> readPrefs(ctx, name) }
             z.putNextEntry(ZipEntry(PREFS_ENTRY)); z.write(ReminderStore.json.encodeToString(prefs).toByteArray()); z.closeEntry()
             if (vault != null) {
                 z.putNextEntry(ZipEntry(VAULT_ENTRY)); z.write(ReminderStore.json.encodeToString(vault).toByteArray()); z.closeEntry()
@@ -128,27 +116,55 @@ object Backup {
 
         prefsJson?.let { ReminderStore.json.decodeFromString<Map<String, Map<String, Pref>>>(it) }?.forEach { (name, values) ->
             if (name !in PREFS) return@forEach
-            val ed = ctx.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear()
-            values.forEach { (k, p) ->
-                when (p.type) {
-                    "s" -> ed.putString(k, p.value)
-                    "i" -> ed.putInt(k, p.value.toInt())
-                    "l" -> ed.putLong(k, p.value.toLong())
-                    "b" -> ed.putBoolean(k, p.value.toBoolean())
-                    "f" -> ed.putFloat(k, p.value.toFloat())
-                    "set" -> ed.putStringSet(k, p.set.orEmpty().toSet())
-                }
-            }
-            ed.commit()
+            writePrefs(ctx, name, values, null)
         }
 
-        // Passwords: a fresh vault on this phone, locked with the same PIN.
+        // Passwords: a fresh vault on this phone with the file's passwords.
         Vault.reset(ctx)
         if (vault != null && pin != null) {
-            Vault.setUp(ctx, pin)
+            Vault.setUp(ctx)
             Vault.restore(ctx, vault)
             Vault.lock()
         }
+        ctx.getSharedPreferences("backup", Context.MODE_PRIVATE).edit().putBoolean(PENDING, true).commit()
+    }
+
+    /** One SharedPreferences file as typed values (only [keys], when given). */
+    fun readPrefs(ctx: Context, name: String, keys: Set<String>? = null): Map<String, Pref> =
+        ctx.getSharedPreferences(name, Context.MODE_PRIVATE).all.mapNotNull { (k, v) ->
+            if (keys != null && k !in keys) return@mapNotNull null
+            k to when (v) {
+                is String -> Pref("s", v)
+                is Int -> Pref("i", v.toString())
+                is Long -> Pref("l", v.toString())
+                is Boolean -> Pref("b", v.toString())
+                is Float -> Pref("f", v.toString())
+                is Set<*> -> Pref("set", "", v.map { it.toString() }.sorted())
+                else -> return@mapNotNull null
+            }
+        }.toMap()
+
+    /** Replaces a SharedPreferences file's values (only [keys], when given) with [values]. */
+    fun writePrefs(ctx: Context, name: String, values: Map<String, Pref>, keys: Set<String>?) {
+        val sp = ctx.getSharedPreferences(name, Context.MODE_PRIVATE)
+        val ed = sp.edit()
+        if (keys == null) ed.clear() else keys.forEach { ed.remove(it) }
+        values.forEach { (k, p) ->
+            if (keys != null && k !in keys) return@forEach
+            when (p.type) {
+                "s" -> ed.putString(k, p.value)
+                "i" -> ed.putInt(k, p.value.toInt())
+                "l" -> ed.putLong(k, p.value.toLong())
+                "b" -> ed.putBoolean(k, p.value.toBoolean())
+                "f" -> ed.putFloat(k, p.value.toFloat())
+                "set" -> ed.putStringSet(k, p.set.orEmpty().toSet())
+            }
+        }
+        ed.commit()
+    }
+
+    /** Makes the next start of Nota re-arm every alarm and reminder (see [finishRestore]). */
+    fun markRestorePending(ctx: Context) {
         ctx.getSharedPreferences("backup", Context.MODE_PRIVATE).edit().putBoolean(PENDING, true).commit()
     }
 

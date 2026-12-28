@@ -84,12 +84,22 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         AppVisible.now = true
+        applySyncedChanges()
     }
 
     override fun onStop() {
         super.onStop()
         AppVisible.now = false
         dev.ray.reminders.data.Vault.lock()
+        // Back up what just changed to Google Drive (when sync is on).
+        dev.ray.reminders.sync.SyncWorker.soon(this)
+    }
+
+    /** Puts in changes another device synced through Google Drive, then restarts so every screen reloads. */
+    private fun applySyncedChanges() {
+        val sync = dev.ray.reminders.sync.DriveSync
+        if (!sync.hasIncoming(this) || !sync.quietNow(this)) return
+        if (runCatching { sync.applyIncoming(this) }.getOrDefault(false)) dev.ray.reminders.data.Backup.restartApp(this)
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -111,6 +121,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         Notifier.ensureChannels(this)
         dev.ray.reminders.data.Backup.finishRestore(this)
+        dev.ray.reminders.sync.SyncWorker.schedule(this)
         setContent { RemindersTheme { App(openTimer.intValue, openLists.intValue, openOther.value) } }
     }
 }
