@@ -25,7 +25,9 @@ That is why every build must be signed with the same key (repository secret `NOT
 
 Everything is in Drive's **app data folder** (`spaces=appDataFolder`, scope `drive.appdata`). It's hidden from the Drive
 website and from other apps; only clients of the same Google Cloud project can read it. A desktop Nota should use a
-"Desktop app" OAuth client in the **same** project, so it sees the same folder.
+"Desktop app" OAuth client in the **same** project, so it sees the same folder; a browser version uses a
+"Web application" client in the same project (Google Identity Services in JavaScript, same `drive.appdata` scope).
+Files in this folder count against the account's normal Drive storage.
 (Drive website → Settings → Manage apps shows how much space it uses, and can delete it.)
 
 Files:
