@@ -120,13 +120,6 @@ private fun askFingerprint(
     )
 }
 
-/** Moves fingerprint unlock set up before the screen-lock fallback onto a key that accepts both (one more touch). */
-private fun upgradeFingerprint(ctx: Context) {
-    runCatching { Vault.biometricSetupCipher() }.getOrNull()?.let { cipher ->
-        askFingerprint(ctx, "Update fingerprint unlock", cipher, onSuccess = { Vault.finishBiometricSetup(ctx, it) })
-    }
-}
-
 /** Copy, marked sensitive so Android hides it in the clipboard preview. */
 private fun copySecret(ctx: Context, label: String, text: String) {
     val clip = ClipData.newPlainText(label, text)
@@ -161,15 +154,12 @@ internal fun VaultLock(active: Boolean) {
     val ctx = LocalContext.current
     var setUp by remember { mutableStateOf(Vault.isSetUp(ctx)) }
     if (!setUp) {
-        PinSetup(
-            title = "Set a 4-digit PIN",
-            note = "Your passwords are encrypted on this phone. If you forget the PIN they can't be recovered.",
-            onDone = { pin, finished ->
-                Vault.setUp(ctx, pin)
-                finished()
-                setUp = true
-            },
-        )
+        VaultIntro(onSetUp = { Vault.setUp(ctx); setUp = true })
+        return
+    }
+    // Fingerprint / screen lock or an emailed code. Only vaults from before that still use the old PIN pad, once.
+    if (!Vault.usesPin(ctx)) {
+        VaultUnlock(active)
         return
     }
 
@@ -198,7 +188,7 @@ internal fun VaultLock(active: Boolean) {
         val old = Vault.biometricOnlyFinger(ctx)
         askFingerprint(
             ctx, "Unlock passwords", cipher,
-            onSuccess = { if (Vault.finishBiometricUnlock(ctx, it) && old) upgradeFingerprint(ctx) },
+            onSuccess = { Vault.finishBiometricUnlock(ctx, it) },
             onCancel = { if (mode == UnlockMode.FINGER) mode = UnlockMode.CHOOSE },
             screenLock = !old,
         )
@@ -617,7 +607,12 @@ private fun VaultSettings(onDismiss: () -> Unit, onChangePin: () -> Unit) {
         title = { Text("Password settings") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (biometricAvailable(ctx)) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Passwords open with your fingerprint (or your phone's screen lock), or with a code emailed to your Google account. " +
+                        "Wrong tries never lock or erase anything.",
+                    style = MaterialTheme.typography.bodyMedium, color = Nota.Sub,
+                )
+                if (Vault.usesPin(ctx) && biometricAvailable(ctx)) Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Unlock with fingerprint", style = MaterialTheme.typography.bodyLarge, color = Nota.Text, modifier = Modifier.weight(1f))
                     Switch(checked = bio, colors = notaSwitchColors(), onCheckedChange = { on ->
                         if (on) runCatching { Vault.biometricSetupCipher() }.getOrNull()?.let { cipher ->
@@ -627,7 +622,7 @@ private fun VaultSettings(onDismiss: () -> Unit, onChangePin: () -> Unit) {
                         } else { Vault.turnOffBiometric(ctx); bio = false }
                     })
                 }
-                SoftButton("Change PIN", onClick = onChangePin, modifier = Modifier.fillMaxWidth(), height = 46.dp, color = Nota.Mint)
+                if (Vault.usesPin(ctx)) SoftButton("Change PIN", onClick = onChangePin, modifier = Modifier.fillMaxWidth(), height = 46.dp, color = Nota.Mint)
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done", color = Nota.Mint) } },

@@ -8,13 +8,13 @@ This page is for setting it up and for building another Nota (for example a desk
 Google only lets an app use Drive if the app is registered in a Google Cloud project. It's free.
 
 1. Go to <https://console.cloud.google.com/>, sign in with the Google account Nota should sync to, and create a project (any name, e.g. "Nota").
-2. **APIs & Services → Library**: search "Google Drive API" and press **Enable**.
+2. **APIs & Services → Library**: enable **Google Drive API** and **Gmail API** (Gmail sends the code that opens Passwords when the fingerprint doesn't work).
 3. **Google Auth Platform** (APIs & Services → OAuth consent screen): press **Get started**.
    App name "Nota", your email as support and contact email, audience **External**.
-4. **Data Access → Add or remove scopes**: add `.../auth/drive.appdata` and `.../auth/userinfo.email`. Save.
+4. **Data Access → Add or remove scopes**: add `.../auth/drive.appdata`, `.../auth/userinfo.email` and `.../auth/gmail.send`. Save.
 5. **Audience**: press **Publish app** (status "In production").
    In "Testing" status Google withdraws access after 7 days, so sync would keep asking to sign in again.
-   These scopes are non-sensitive, so no Google review is needed. Google may still show an "unverified app" notice on first sign-in: choose Advanced → Go to Nota.
+   For a personal app no Google review is needed. Because `gmail.send` is a "sensitive" scope, Google shows an "unverified app" notice the first time a code is emailed: choose Advanced → Go to Nota.
 6. **Clients → Create client**: type **Android**, package name `dev.ray.reminders`,
    SHA-1 certificate fingerprint of the key that signs Nota (the CI build log prints it under "Set up signing key").
 
@@ -62,9 +62,11 @@ Another app should map the part after `files/` to its own copy.
 
 ### Vault
 
-`vault.json` is `{ "keyId", "salt", "key", "data" }`, the last three Base64:
+`vault.json` is `{ "keyId", "salt", "key", "data", "v" }`, `salt`/`key`/`data` Base64.
 
-- `vaultKey = AES-256-GCM-open(PBKDF2-HMAC-SHA256(PIN, salt, 150000 iterations, 256 bits), key)`
+- `v` 2 (current): `key` is the vault key itself. The copy is protected by the Google account: only Nota signed in to it can read the app folder.
+  Each device still asks for its own proof before showing passwords (Android: fingerprint / phone screen lock, or a 6-digit code emailed to the account through Gmail).
+- `v` 1 (old 4-digit-PIN vaults): `vaultKey = AES-256-GCM-open(PBKDF2-HMAC-SHA256(PIN, salt, 150000 iterations, 256 bits), key)`
 - `vault = AES-256-GCM-open(vaultKey, data)` → JSON `{ "entries": [...], "folders": [...], "notes": [...] }` (see `VaultData` in `data/Vault.kt`)
 - Sealed blobs are `iv (12 bytes) || ciphertext+tag (128-bit tag)`.
 - `keyId` names the vault key: a different `keyId` means a different vault, not just a new PIN.

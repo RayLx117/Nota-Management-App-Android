@@ -119,10 +119,10 @@ object Backup {
             writePrefs(ctx, name, values, null)
         }
 
-        // Passwords: a fresh vault on this phone, locked with the same PIN.
+        // Passwords: a fresh vault on this phone with the file's passwords.
         Vault.reset(ctx)
         if (vault != null && pin != null) {
-            Vault.setUp(ctx, pin)
+            Vault.setUp(ctx)
             Vault.restore(ctx, vault)
             Vault.lock()
         }

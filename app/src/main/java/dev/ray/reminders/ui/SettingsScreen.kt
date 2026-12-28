@@ -477,6 +477,7 @@ private fun BackupPage() {
     var importPin by remember { mutableStateOf<String?>(null) }
     var confirmImport by remember { mutableStateOf(false) }
     var pinError by remember { mutableStateOf<String?>(null) }
+    var askFilePin by remember { mutableStateOf(false) }
 
     val save = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream"),
@@ -513,12 +514,24 @@ private fun BackupPage() {
 
     Text(
         "Export saves everything in Nota to one file: reminders, alarms, lists, notes, pictures, sounds, themes and your passwords. " +
-            "Passwords stay encrypted, locked with your passwords PIN. Import that file on another phone to bring it all over, PIN included.",
+            "Passwords stay encrypted, locked with a PIN you choose for the file. Import that file on another phone to bring it all over.",
         color = Nota.Sub, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
     )
     SoftButton(
         "Export to a file", color = Nota.Mint, height = 52.dp, modifier = Modifier.fillMaxWidth(),
-        onClick = { if (busy == null) { if (dev.ray.reminders.data.Vault.isSetUp(ctx)) { pinError = null; askExportPin = true } else pickSaveSpot() } },
+        onClick = {
+            val vault = dev.ray.reminders.data.Vault
+            when {
+                busy != null -> {}
+                !vault.isSetUp(ctx) -> pickSaveSpot()
+                vault.usesPin(ctx) -> { pinError = null; askExportPin = true }
+                !canConfirmOnDevice(ctx) -> { message = "Set up a fingerprint or screen lock on this phone to export passwords." }
+                // Prove it's you, then pick a PIN that locks this file's passwords.
+                else -> confirmOnDevice(ctx, "Export passwords", onOk = {
+                    if (vault.unlockVerified(ctx)) { exportVault = vault.data.value; vault.lock(); askFilePin = true }
+                })
+            }
+        },
     )
     SoftButton(
         "Import from a file", height = 52.dp, modifier = Modifier.fillMaxWidth(),
@@ -536,6 +549,10 @@ private fun BackupPage() {
     }
     message?.let { Text(it, color = Nota.Text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) }
 
+    if (askFilePin) BackupPinDialog(
+        "Choose a PIN for this file", "The file's passwords are locked with it. You'll need it to import the file.", null,
+        onDismiss = { askFilePin = false; exportVault = null },
+    ) { pin -> askFilePin = false; exportPin = pin; pickSaveSpot() }
     if (askExportPin) BackupPinDialog(
         "Enter your passwords PIN", "The file's passwords are locked with it.", pinError,
         onDismiss = { askExportPin = false },
