@@ -36,7 +36,13 @@ jobs:
         run: |
           KS="$RUNNER_TEMP/nota-signing.keystore"
           if [ -n "$KEY_B64" ]; then
-            echo "$KEY_B64" | base64 -d > "$KS"
+            # Tolerate spaces, line breaks or quotes picked up while pasting the secret.
+            CLEAN=$(printf '%s' "$KEY_B64" | tr -d ' \r\n\t"')
+            if ! printf '%s' "$CLEAN" | base64 -d > "$KS" 2>/dev/null || \
+               ! keytool -list -keystore "$KS" -storepass android -alias androiddebugkey > /dev/null 2>&1; then
+              echo "::error::The NOTA_KEYSTORE_B64 secret isn't a readable key (pasted ${#CLEAN} characters, expected 3448; decoded $(wc -c < "$KS") bytes, expected 2586). Paste the whole file again."
+              exit 1
+            fi
             echo "Signing with the NOTA_KEYSTORE_B64 secret."
           elif [ ! -f "$KS" ]; then
             echo "::warning::No NOTA_KEYSTORE_B64 secret: made a new temporary signing key. Google Drive sync won't work with it."
