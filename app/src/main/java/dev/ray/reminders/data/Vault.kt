@@ -42,6 +42,14 @@ data class VaultFolder(val id: Int, val name: String)
 @Serializable
 data class SecretNote(val id: Int, val title: String = "", val body: String = "")
 
+/**
+ * The vault as Google Drive sync carries it: still encrypted. [data] is passwords.vault (AES-GCM with the vault key),
+ * [key] is the vault key sealed with PBKDF2-SHA256(PIN, [salt], 150000) — the same PIN unlocks it on any device.
+ * [keyId] names the vault key, so a device can tell a PIN change from a different vault. All Base64.
+ */
+@Serializable
+data class SyncedVault(val keyId: String, val salt: String, val key: String, val data: String)
+
 @Serializable
 data class VaultData(
     val entries: List<VaultEntry> = emptyList(),
@@ -91,6 +99,7 @@ object Vault {
     /** First-time setup: makes a fresh vault key protected by [pin], and unlocks. */
     fun setUp(ctx: Context, pin: String) {
         val k: SecretKey = SecretKeySpec(ByteArray(32).also { SecureRandom().nextBytes(it) }, "AES")
+        prefs(ctx).edit().putString("key_id", newKeyId()).apply()
         storePin(ctx, k, pin)
         key = k
         save(ctx, VaultData())
@@ -252,6 +261,47 @@ object Vault {
         val d = _data.value ?: return
         if (d.notes.none { it.id in ids }) return
         save(ctx, d.copy(notes = d.notes.filterNot { it.id in ids }))
+    }
+
+    // ------------------------------------------------------------------ Google Drive sync
+
+    private fun newKeyId() = ByteArray(8).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+
+    private fun keyId(ctx: Context): String =
+        prefs(ctx).getString("key_id", null) ?: newKeyId().also { prefs(ctx).edit().putString("key_id", it).apply() }
+
+    /**
+     * The vault in a form another device can open with the PIN (no unlock needed: only this phone's
+     * hardware wrapping is taken off). Null when there's no vault.
+     */
+    fun synced(ctx: Context): SyncedVault? {
+        val p = prefs(ctx)
+        val salt = p.getString("pin_salt", null) ?: return null
+        val outer = unb64(p.getString("pin_wrapped", null) ?: return null)
+        val inner = open(deviceKey(), outer)
+        val f = file(ctx)
+        val data = if (f.exists()) f.readBytes() else ByteArray(0)
+        return SyncedVault(keyId(ctx), salt, b64(inner), b64(data))
+    }
+
+    /**
+     * Takes the vault (and its PIN) from another device. If it's a different vault, not just a new PIN,
+     * fingerprint unlock is turned off, since it guarded the old key.
+     */
+    fun adoptSynced(ctx: Context, v: SyncedVault) {
+        lock()
+        val p = prefs(ctx)
+        val sameKey = p.getString("key_id", null) == v.keyId
+        val f = file(ctx)
+        val data = unb64(v.data)
+        if (data.isEmpty()) f.delete() else File(f.parentFile, f.name + ".tmp").apply { writeBytes(data); renameTo(f) }
+        val ed = p.edit().putString("key_id", v.keyId).putString("pin_salt", v.salt)
+            .putString("pin_wrapped", b64(seal(deviceKey(), unb64(v.key)))).putInt("fails", 0).putLong("locked_until", 0)
+        if (!sameKey) {
+            ed.remove("bio_wrapped")
+            runCatching { keyStore().deleteEntry(BIO_KEY) }
+        }
+        ed.commit()
     }
 
     /** Forgot the PIN: wipe everything and start over. */

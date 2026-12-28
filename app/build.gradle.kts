@@ -18,7 +18,8 @@ android {
     }
 
     // CI passes a persistent key (see .github/workflows/build.yml) so every build can update
-    // the previous one. Local builds keep the normal debug key.
+    // the previous one, and so Google recognises the app for Drive sync (its SHA-1 is registered
+    // in Google Cloud). Local builds keep the normal debug key.
     System.getenv("NOTA_KEYSTORE")?.let { keystore ->
         signingConfigs {
             getByName("debug") {
@@ -63,6 +64,9 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    // Google Drive sync: Google sign-in / access tokens, and background sync jobs.
+    implementation("com.google.android.gms:play-services-auth:21.4.0")
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
 
     testImplementation("junit:junit:4.13.2")
 }

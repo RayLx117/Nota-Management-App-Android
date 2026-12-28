@@ -64,7 +64,7 @@ import dev.ray.reminders.R
 import dev.ray.reminders.data.Sound
 import dev.ray.reminders.data.Sounds
 
-enum class SettingsPage { THEME, SOUNDS, BACKUP, PERMISSIONS, ABOUT }
+enum class SettingsPage { THEME, SOUNDS, BACKUP, DRIVE, PERMISSIONS, ABOUT }
 
 /** Ask the Settings tool to open a page (e.g. Permissions from the start-up prompt). */
 object SettingsNav { val open = kotlinx.coroutines.flow.MutableStateFlow<SettingsPage?>(null) }
@@ -90,6 +90,7 @@ fun SettingsScreen(visible: Boolean) {
             SettingsPage.THEME -> SubPage("Theme", onBack = { page = null }) { ThemePage() }
             SettingsPage.SOUNDS -> SubPage("Alarm sounds", onBack = { page = null }) { SoundsPage() }
             SettingsPage.BACKUP -> SubPage("Import / Export", onBack = { page = null }) { BackupPage() }
+            SettingsPage.DRIVE -> SubPage("Google Drive sync", onBack = { page = null }) { DriveSyncPage() }
             SettingsPage.PERMISSIONS -> SubPage("Permissions", onBack = { page = null }) { PermissionsList() }
             SettingsPage.ABOUT -> SubPage("About", onBack = { page = null }) { AboutPage() }
         }
@@ -133,6 +134,18 @@ private fun Categories(onOpen: (SettingsPage) -> Unit) {
                 icon = { Icon(painterResource(R.drawable.ic_folder), null, tint = Nota.Mint, modifier = Modifier.size(24.dp)) },
                 title = "Import / Export", value = "Move everything to another phone",
                 onClick = { onOpen(SettingsPage.BACKUP) },
+            )
+            val drive by dev.ray.reminders.sync.DriveSync.state(ctx).collectAsState()
+            CategoryRow(
+                icon = { Icon(painterResource(R.drawable.ic_cloud), null, tint = if (drive.on && (drive.needsSignIn || drive.lastError != null)) Nota.Error else Nota.Mint, modifier = Modifier.size(24.dp)) },
+                title = "Google Drive sync",
+                value = when {
+                    !drive.on -> "Off"
+                    drive.needsSignIn -> "Sign in again"
+                    drive.incoming.isNotEmpty() -> "Changes waiting"
+                    else -> "On" + (drive.email?.let { " · $it" } ?: "")
+                },
+                onClick = { onOpen(SettingsPage.DRIVE) },
             )
             var refresh by remember { androidx.compose.runtime.mutableIntStateOf(0) }
             androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { refresh++ }
